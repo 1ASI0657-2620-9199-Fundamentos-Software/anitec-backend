@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Anitec.Platform.Notifications.Application.Internal.OutboundServices;
@@ -62,6 +63,7 @@ public class ResendEmailNotificationService(
 
             using var response = await httpClient.SendAsync(request, timeout.Token);
             if (response.IsSuccessStatusCode) return EmailSendResult.Sent;
+            if (response.StatusCode == HttpStatusCode.TooManyRequests) return EmailSendResult.Throttled;
 
             // Only the status code goes to the result: the body of an error can repeat the address of the person.
             return EmailSendResult.Failed($"Resend answered {(int)response.StatusCode}");

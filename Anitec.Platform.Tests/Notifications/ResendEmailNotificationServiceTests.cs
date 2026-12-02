@@ -72,7 +72,6 @@ public class ResendEmailNotificationServiceTests
     [Theory]
     [InlineData(HttpStatusCode.Unauthorized)]
     [InlineData(HttpStatusCode.UnprocessableEntity)]
-    [InlineData(HttpStatusCode.TooManyRequests)]
     [InlineData(HttpStatusCode.InternalServerError)]
     public async Task ARefusal_IsAFailure_WithTheStatusCodeAndWithoutTheBodyOrTheKey(HttpStatusCode status)
     {
@@ -84,6 +83,16 @@ public class ResendEmailNotificationServiceTests
         Assert.Contains(((int)status).ToString(), result.Reason);
         Assert.DoesNotContain("rancher@example.com", result.Reason);
         Assert.DoesNotContain(FakeKey, result.Reason);
+    }
+
+    [Fact]
+    public async Task WhenResendAsksToSlowDown_ItIsNotCountedAsAFailure()
+    {
+        var handler = new FakeHandler((_, _) => Answer(HttpStatusCode.TooManyRequests));
+
+        var result = await NewService(handler).SendAsync(Email, CancellationToken.None);
+
+        Assert.Equal(EmailSendStatus.Throttled, result.Status);
     }
 
     [Fact]

@@ -12,7 +12,10 @@ public enum EmailSendStatus
     Disabled,
 
     /// <summary>The provider refused the message or could not be reached. It can be tried again.</summary>
-    Failed
+    Failed,
+
+    /// <summary>The provider received too many messages and asks to wait (HTTP 429). It does not count as a try.</summary>
+    Throttled
 }
 
 /// <param name="Status">What happened.</param>
@@ -21,6 +24,8 @@ public record EmailSendResult(EmailSendStatus Status, string? Reason = null)
 {
     public static readonly EmailSendResult Sent = new(EmailSendStatus.Sent);
     public static readonly EmailSendResult Disabled = new(EmailSendStatus.Disabled, "No e-mail provider is configured.");
+
+    public static readonly EmailSendResult Throttled = new(EmailSendStatus.Throttled, "The provider asks to slow down.");
 
     public static EmailSendResult Failed(string reason)
     {
