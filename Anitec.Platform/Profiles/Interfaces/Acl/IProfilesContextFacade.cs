@@ -47,6 +47,16 @@ public interface IProfilesContextFacade
         CancellationToken cancellationToken);
 
     /// <summary>
+    ///     Creates the profile of a user that just registered, with only the name and the e-mail address.
+    /// </summary>
+    /// <param name="ownerId">The user that owns the profile.</param>
+    /// <param name="fullName">The name of the user; the first word is the first name.</param>
+    /// <param name="email">The address where the user wants to be notified.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The id of the created profile if successful, 0 otherwise</returns>
+    Task<int> CreateContactProfile(int ownerId, string fullName, string email, CancellationToken cancellationToken);
+
+    /// <summary>
     ///     Fetch the profile id by email
     /// </summary>
     /// <param name="email">

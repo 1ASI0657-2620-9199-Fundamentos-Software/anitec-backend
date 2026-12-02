@@ -6,6 +6,7 @@ using Anitec.Platform.Financial.Infrastructure.Persistence.EntityFrameworkCore.C
 using Anitec.Platform.Iam.Infrastructure.Persistence.EntityFrameworkCore.Configuration.Extensions;
 using Anitec.Platform.Livestock.Infrastructure.Persistence.EntityFrameworkCore.Configuration.Extensions;
 using Anitec.Platform.Metrics.Infrastructure.Persistence.EntityFrameworkCore.Configuration.Extensions;
+using Anitec.Platform.Notifications.Infrastructure.Persistence.EntityFrameworkCore.Configuration.Extensions;
 using Anitec.Platform.Profiles.Infrastructure.Persistence.EntityFrameworkCore.Configuration.Extensions;
 using Anitec.Platform.Sanitary.Infrastructure.Persistence.EntityFrameworkCore.Configuration.Extensions;
 using Anitec.Platform.Shared.Infrastructure.Persistence.EntityFrameworkCore.Configuration.Extensions;
@@ -26,7 +27,7 @@ public class AppDbContext(DbContextOptions options) : DbContext(options)
     protected override void OnConfiguring(DbContextOptionsBuilder builder)
     {
         // Apply audit timestamp interceptor for all IAuditableEntity implementations
-        builder.AddInterceptors(new AuditableEntityInterceptor());
+        builder.AddInterceptors(new AuditableEntityInterceptor(), new AuditLogImmutabilityInterceptor());
         base.OnConfiguring(builder);
     }
 
@@ -52,6 +53,10 @@ public class AppDbContext(DbContextOptions options) : DbContext(options)
         builder.ApplyClientsConfiguration();
         builder.ApplyDevicesConfiguration();
         builder.ApplyMetricsConfiguration();
+        builder.ApplyNotificationsConfiguration();
+
+        // Shared: audit log of the sensitive operations
+        builder.ApplyAuditConfiguration();
 
         // Profiles Context
         builder.ApplyProfilesConfiguration();

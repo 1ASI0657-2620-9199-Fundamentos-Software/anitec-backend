@@ -33,6 +33,18 @@ public class ProfilesContextFacade(
     }
 
     // inheritedDoc
+    public async Task<int> CreateContactProfile(int ownerId, string fullName, string email,
+        CancellationToken cancellationToken)
+    {
+        var names = fullName.Trim().Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+        var command = new CreateProfileCommand(names.Length > 0 ? names[0] : string.Empty,
+            names.Length > 1 ? names[1].Trim() : string.Empty, email, string.Empty, string.Empty, string.Empty,
+            string.Empty, string.Empty, ownerId);
+        var result = await profileCommandService.Handle(command, cancellationToken);
+        return result.Value?.Id ?? 0;
+    }
+
+    // inheritedDoc
     public async Task<int> FetchProfileIdByEmail(string email, CancellationToken cancellationToken)
     {
         var getProfileByEmailQuery = new GetProfileByEmailQuery(new EmailAddress(email));

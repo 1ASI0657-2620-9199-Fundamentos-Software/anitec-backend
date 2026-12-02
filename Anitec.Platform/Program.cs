@@ -43,7 +43,10 @@ using Anitec.Platform.Iam.Infrastructure.Tokens.Jwt.Configuration;
 using Anitec.Platform.Iam.Infrastructure.Tokens.Jwt.Services;
 using Anitec.Platform.Iam.Interfaces.Acl;
 using Anitec.Platform.Iam.Resources;
+using Anitec.Platform.Livestock.Application;
 using Anitec.Platform.Livestock.Application.CommandServices;
+using Anitec.Platform.Livestock.Application.Internal.OutboundServices;
+using Anitec.Platform.Livestock.Infrastructure.Subscriptions;
 using Anitec.Platform.Livestock.Application.Internal.CommandServices;
 using Anitec.Platform.Livestock.Application.Internal.QueryServices;
 using Anitec.Platform.Livestock.Application.QueryServices;
@@ -55,7 +58,20 @@ using Anitec.Platform.Metrics.Application.Internal.QueryServices;
 using Anitec.Platform.Metrics.Application.QueryServices;
 using Anitec.Platform.Metrics.Domain.Repositories;
 using Anitec.Platform.Metrics.Infrastructure.Persistence.EntityFrameworkCore.Repositories;
+using Anitec.Platform.Notifications.Application;
+using Anitec.Platform.Notifications.Application.CommandServices;
+using Anitec.Platform.Notifications.Application.Internal.CommandServices;
+using Anitec.Platform.Notifications.Application.Internal.QueryServices;
+using Anitec.Platform.Notifications.Application.QueryServices;
+using Anitec.Platform.Notifications.Domain.Repositories;
+using Anitec.Platform.Notifications.Application.Internal.OutboundServices;
+using Anitec.Platform.Notifications.Infrastructure.Contacts;
+using Anitec.Platform.Notifications.Infrastructure.Email;
+using Anitec.Platform.Notifications.Infrastructure.Persistence.EntityFrameworkCore.Repositories;
+using Anitec.Platform.Notifications.Infrastructure.Scheduling;
+using Anitec.Platform.Profiles.Application.Acl;
 using Anitec.Platform.Profiles.Application.CommandServices;
+using Anitec.Platform.Profiles.Interfaces.Acl;
 using Anitec.Platform.Profiles.Application.Internal.CommandServices;
 using Anitec.Platform.Profiles.Application.Internal.QueryServices;
 using Anitec.Platform.Profiles.Application.QueryServices;
@@ -70,11 +86,13 @@ using Anitec.Platform.Sanitary.Application.Internal.QueryServices;
 using Anitec.Platform.Sanitary.Application.QueryServices;
 using Anitec.Platform.Sanitary.Domain.Repositories;
 using Anitec.Platform.Sanitary.Infrastructure.Persistence.EntityFrameworkCore.Repositories;
+using Anitec.Platform.Shared.Application.AuditLogging;
 using Anitec.Platform.Shared.Domain.Repositories;
 using Anitec.Platform.Shared.Infrastructure.Interfaces.AspNetCore.Configuration;
 using Anitec.Platform.Shared.Infrastructure.Mediator.Cortex.Configuration;
 using Anitec.Platform.Shared.Infrastructure.Persistence.EntityFrameworkCore.Configuration;
 using Anitec.Platform.Shared.Infrastructure.Persistence.EntityFrameworkCore.Repositories;
+using Anitec.Platform.Shared.Infrastructure.Pipeline;
 using Anitec.Platform.Shared.Infrastructure.Pipeline.Middleware.Extensions;
 using Cortex.Mediator.Commands;
 using Cortex.Mediator.DependencyInjection;
@@ -164,6 +182,12 @@ builder.Services.AddSwaggerGen(options =>
 
 // Shared Bounded Context
 builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddScoped<ICorrelationIdAccessor, HttpCorrelationIdAccessor>();
+builder.Services.AddScoped<IAuditLogRepository, AuditLogRepository>();
+builder.Services.AddScoped<IAuditLogger, AuditLogger>();
+builder.Services.AddScoped<IAuditLogQueryService, AuditLogQueryService>();
 
 // Livestock Bounded Context
 builder.Services.AddScoped<IHerdRepository, HerdRepository>();
@@ -172,6 +196,11 @@ builder.Services.AddScoped<IHerdQueryService, HerdQueryService>();
 builder.Services.AddScoped<IAnimalRepository, AnimalRepository>();
 builder.Services.AddScoped<IAnimalCommandService, AnimalCommandService>();
 builder.Services.AddScoped<IAnimalQueryService, AnimalQueryService>();
+// Limit of animals of the plan: the first call from the core to another service. It has a timeout and a circuit
+// breaker, and it fails open, so a failure of Subscriptions never stops a rancher from registering animals.
+builder.Services.Configure<SubscriptionsClientOptions>(builder.Configuration.GetSection(SubscriptionsClientOptions.SectionName));
+builder.Services.AddSubscriptionPlanClient();
+builder.Services.AddScoped<IAnimalPlanLimitService, AnimalPlanLimitService>();
 builder.Services.AddScoped<ICorralRepository, CorralRepository>();
 builder.Services.AddScoped<ICorralCommandService, CorralCommandService>();
 builder.Services.AddScoped<ICorralQueryService, CorralQueryService>();
@@ -212,10 +241,24 @@ builder.Services.AddScoped<IDeviceMetricRepository, DeviceMetricRepository>();
 builder.Services.AddScoped<IDeviceMetricCommandService, DeviceMetricCommandService>();
 builder.Services.AddScoped<IDeviceMetricQueryService, DeviceMetricQueryService>();
 
+// Notifications Bounded Context: alerts about due dates that nobody confirmed, found by a background scanner
+builder.Services.Configure<NotificationsOptions>(builder.Configuration.GetSection(NotificationsOptions.SectionName));
+builder.Services.AddScoped<IAlertRepository, AlertRepository>();
+builder.Services.AddScoped<IAlertCommandService, AlertCommandService>();
+builder.Services.AddScoped<IAlertQueryService, AlertQueryService>();
+builder.Services.AddScoped<IDueDateScanService, DueDateScanService>();
+builder.Services.AddScoped<IAlertNotifier, AlertNotifier>();
+builder.Services.AddScoped<IOwnerEmailLookup, ProfileOwnerEmailLookup>();
+// The key of Resend comes only from Resend__ApiKey. Without it the e-mail is off and the alerts still work.
+builder.Services.Configure<ResendOptions>(builder.Configuration.GetSection(ResendOptions.SectionName));
+builder.Services.AddHttpClient<IEmailNotificationService, ResendEmailNotificationService>();
+builder.Services.AddHostedService<DueDateScanningService>();
+
 // Profiles Bounded Context
 builder.Services.AddScoped<IProfileRepository, ProfileRepository>();
 builder.Services.AddScoped<IProfileCommandService, ProfileCommandService>();
 builder.Services.AddScoped<IProfileQueryService, ProfileQueryService>();
+builder.Services.AddScoped<IProfilesContextFacade, ProfilesContextFacade>();
 
 // IAM Bounded Context
 builder.Services.Configure<TokenSettings>(builder.Configuration.GetSection("TokenSettings"));
@@ -244,6 +287,7 @@ using (var scope = app.Services.CreateScope())
     }
 }
 
+app.UseCorrelationId();
 app.UseGlobalExceptionHandler();
 
 var supportedCultures = new[] { "en", "es" };

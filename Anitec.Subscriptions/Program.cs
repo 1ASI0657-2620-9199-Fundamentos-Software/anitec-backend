@@ -11,6 +11,7 @@ using Anitec.Subscriptions.Infrastructure.Persistence.EntityFrameworkCore.Reposi
 using Anitec.Subscriptions.Shared.Domain.Repositories;
 using Anitec.Subscriptions.Shared.Infrastructure.Persistence.EntityFrameworkCore.Configuration;
 using Anitec.Subscriptions.Shared.Infrastructure.Persistence.EntityFrameworkCore.Repositories;
+using Anitec.Subscriptions.Shared.Infrastructure.Pipeline;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -122,6 +123,7 @@ builder.Services.AddScoped<IPaymentQueryService, PaymentQueryService>();
 // Stripe: the keys and URLs come from StripeSettings__* variables. The gateway is a singleton that keeps its own
 // StripeClient; the checkout service depends only on the IPaymentGateway contract.
 builder.Services.Configure<StripeSettings>(builder.Configuration.GetSection("StripeSettings"));
+builder.Services.Configure<StripeResilienceOptions>(builder.Configuration.GetSection(StripeResilienceOptions.SectionName));
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<IPaymentGateway, StripePaymentGateway>();
 builder.Services.AddScoped<ICheckoutCommandService, CheckoutCommandService>();
@@ -135,6 +137,7 @@ using (var scope = app.Services.CreateScope())
         context.Database.Migrate();
 }
 
+app.UseMiddleware<CorrelationIdMiddleware>();
 app.UseExceptionHandler();
 
 if (app.Environment.IsDevelopment() || app.Environment.IsProduction())

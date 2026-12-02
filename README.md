@@ -174,13 +174,39 @@ docker compose up --build
 ```bash
 python scripts/verification/verify_stack.py base                      # rutas, contrato del gateway, propiedad, webhook sin firma valida
 python scripts/verification/verify_stack.py isolation replicas        # detiene y vuelve a levantar contenedores
+python scripts/verification/verify_stack.py sprint4 sprint4-isolation # Sprint 4; levantar con ALERT_SCAN_INTERVAL_MINUTES=1
 python scripts/verification/verify_stack.py all --report resultado.json
 ```
 
 - `base` no cambia nada y se puede repetir.
+- `sprint4` comprueba el mismo `X-Correlation-Id` en los registros del gateway, del core y de Subscriptions, que no hay tokens en los registros, que el escaner crea las alertas una sola vez con las dos replicas, el flujo confirmar, posponer y cerrar con sus errores, la auditoria (solo el dueño, solo lectura, con el id de la solicitud) y el limite de animales del plan. Crea y borra registros de prueba y le da a `maria` un plan activo con el checkout simulado (solo Development); para repetirlo con datos limpios usa `docker compose down -v`.
+- `sprint4-isolation` detiene `subscriptions` y comprueba que el core sigue registrando animales (fail-open) y que el circuit breaker de cada replica se abre: como cada replica tiene su propio circuito, hasta 6 llamadas (3 por replica) esperan el timeout de 2 s y las siguientes no esperan.
 - `isolation` detiene `subscriptions`, comprueba que el core y `/health` siguen respondiendo 200 y que las rutas de suscripciones dan un error controlado con el nombre del servicio, y mide la recuperacion al volver.
 - `replicas` detiene `api1` y despues `gateway1` y mide lo que ve un cliente: peticiones fallidas, latencias y tiempo hasta volver a la rotacion. Con una replica del core caida hay unas pocas respuestas 502 (en las mediciones fueron 2 y 3 de 150) hasta que el gateway la marca como no sana: el gateway no reintenta una peticion en otra replica.
 - Tras un fallo de conexion nginx deja fuera a un gateway durante su `fail_timeout` (10 s por defecto); por eso `gateway1` tarda unos segundos en volver a recibir trafico.
+
+### Alertas de vencimientos y correo
+
+El core tiene un proceso en segundo plano (`DueDateScanningService`, el primero del sistema) que cada `Notifications__ScanIntervalMinutes` minutos (15 por defecto) busca eventos sanitarios con `NextDueDate` vencido y actividades no completadas con fecha vencida, y crea una alerta por cada fuente y fecha. Un indice unico sobre (fuente, id de la fuente, fecha de vencimiento original) impide alertas duplicadas, tambien cuando las dos replicas escanean al mismo tiempo. El dueño las ve en `GET /api/v1/alerts` y puede confirmarlas, posponerlas con un motivo (1 a 30 dias) o cerrarlas con `PATCH /api/v1/alerts/{id}/confirm|snooze|close`; las alertas de otro ganadero responden 404. Una alerta pendiente cuya fecha paso sigue visible como vencida.
+
+El correo se envia con Resend despues de crear la alerta (`Resend__ApiKey`, `Resend__From`). Si no hay clave, o el proveedor falla, la alerta existe igual: el notificador reintenta hasta 3 veces en pasadas siguientes. Solo un envio real gasta un intento: sin clave, sin correo registrado todavia o cuando el proveedor pide esperar (429) la alerta queda en espera. Cada replica reserva la alerta antes de enviar (el numero de intentos es un token de concurrencia), de modo que dos replicas no mandan el mismo correo; si el proceso muriera justo entre la reserva y el envio, ese correo no se enviaria. Con el remitente de pruebas `onboarding@resend.dev` Resend solo entrega a la direccion de la cuenta de Resend. La direccion de destino es el correo del perfil que el ganadero creo para si mismo; sin perfil con correo no se envia nada. El registro (`POST /api/v1/authentication/sign-up`) acepta un `email` opcional que crea ese perfil; un correo con formato invalido rechaza el registro con 400.
+
+### Limite de animales del plan y circuit breaker
+
+Al registrar animales (`POST /api/v1/animals` y `POST /api/v1/animals/bulk`) el core pregunta a Subscriptions el plan activo del ganadero (`GET /api/v1/subscriptions/active-plan`, con el mismo token y el mismo `X-Correlation-Id`) y responde `409` con `code: PLAN_LIMIT_REACHED` si los animales superaran `MaxAnimals`. La regla solo agrega una restriccion donde un plan la dice: sin plan activo, sin `Subscriptions__BaseUrl`, o con Subscriptions caido, el ganadero sigue trabajando (fail-open, QAS-09). La llamada tiene un timeout de 2 s y un circuit breaker (se abre con la mitad de 3 o mas llamadas fallidas en 30 s y queda abierto 30 s; mientras esta abierto no sale ninguna llamada). Subscriptions protege igual sus llamadas a Stripe (10 s de timeout, mismo circuit breaker, sin reintentos); con el circuito abierto el checkout responde `503` con `Retry-After`. Los limites se cambian con `Subscriptions__TimeoutSeconds`, `Subscriptions__BreakDurationSeconds` y `Resilience__Stripe__*`.
+
+### Registros y correlacion entre servicios
+
+El gateway, el core y Subscriptions escriben sus registros en JSON, una linea por evento, con los ambitos activados. El gateway crea un `X-Correlation-Id` por peticion (o conserva el que llega si tiene un formato valido de 1 a 64 caracteres `A-Z a-z 0-9 . _ -`), los servicios lo reciben, lo ponen en el ambito del registro y lo devuelven en la respuesta. Cada servicio escribe al terminar la peticion una linea `HTTP <metodo> <ruta> responded <estado> in <ms> ms`, sin cabeceras, sin parametros de la URL y sin cuerpo (por eso ningun token ni clave llega al registro por esta via). Las comprobaciones de salud (`/health`) se escriben en el nivel `Debug`. Si el core falla con un 500, el problema JSON incluye `correlationId`.
+
+Para reconstruir el recorrido de una peticion en local:
+
+```bash
+curl -s -D - -o /dev/null http://localhost:8080/api/v1/subscription-plans   # copia el valor de X-Correlation-Id
+docker compose logs gateway1 gateway2 api1 api2 subscriptions --no-log-prefix | grep "<id>"
+```
+
+En Azure la consulta equivalente se hace en Log Analytics sobre `ContainerAppConsoleLogs_CL` buscando el id dentro de `Log_s`. Los registros de Entity Framework se limitan a `Warning`: sin ese limite cada consulta SQL llenaria el registro.
 
 ## Integracion continua
 
