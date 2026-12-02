@@ -511,6 +511,7 @@ namespace Anitec.Platform.Shared.Infrastructure.Persistence.EntityFrameworkCore.
                         .HasColumnName("due_date");
 
                     b.Property<int>("NotificationAttempts")
+                        .IsConcurrencyToken()
                         .HasColumnType("int")
                         .HasColumnName("notification_attempts");
 

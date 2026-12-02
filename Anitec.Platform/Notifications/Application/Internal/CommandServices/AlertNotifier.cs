@@ -2,6 +2,7 @@ using Anitec.Platform.Notifications.Application.Internal.OutboundServices;
 using Anitec.Platform.Notifications.Domain.Model.Entities;
 using Anitec.Platform.Notifications.Domain.Repositories;
 using Anitec.Platform.Shared.Domain.Repositories;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
 namespace Anitec.Platform.Notifications.Application.Internal.CommandServices;
@@ -67,38 +68,39 @@ public class AlertNotifier(
             }
 
             if (tried >= MaxSendsPerPass) break;
+
+            // Claim the alert before sending: every replica runs this pass, and the rancher must get one e-mail.
+            if (!await TryClaimAsync(alert, cancellationToken)) continue;
             tried++;
 
             var result = await email.SendAsync(Compose(alert, address, options.Value), cancellationToken);
-            if (result.Status == EmailSendStatus.Throttled)
-            {
-                // The provider asks to slow down: stop here, the rest goes in the next pass.
-                skipped++;
-                logger.LogWarning("The e-mail provider asked to slow down; the remaining alerts wait for the next pass");
-                break;
-            }
-
             switch (result.Status)
             {
-                case EmailSendStatus.Disabled:
-                    // No provider: nothing was tried, so no attempt is spent. When a key is set, it will be sent.
-                    skipped++;
-                    break;
                 case EmailSendStatus.Sent:
-                    alert.MarkNotified(clock.GetUtcNow().UtcDateTime);
-                    repository.Update(alert);
-                    await unitOfWork.CompleteAsync(cancellationToken);
                     sent++;
-                    break;
-                default:
+                    continue;
+                case EmailSendStatus.Failed:
                     alert.MarkNotificationFailed();
-                    repository.Update(alert);
-                    await unitOfWork.CompleteAsync(cancellationToken);
                     failed++;
                     logger.LogWarning(
                         "The e-mail of alert {AlertId} was not sent (attempt {Attempt} of {Max}): {Reason}",
                         alert.Id, alert.NotificationAttempts, MaxAttempts, result.Reason);
                     break;
+                default:
+                    // No provider, or it asks to slow down: nothing was really tried, so no attempt is spent.
+                    alert.ReleaseNotificationClaim();
+                    skipped++;
+                    break;
+            }
+
+            repository.Update(alert);
+            await unitOfWork.CompleteAsync(cancellationToken);
+
+            if (result.Status == EmailSendStatus.Throttled)
+            {
+                // The provider asks to slow down: stop here, the rest goes in the next pass.
+                logger.LogWarning("The e-mail provider asked to slow down; the remaining alerts wait for the next pass");
+                break;
             }
         }
 
@@ -106,6 +108,23 @@ public class AlertNotifier(
             logger.LogInformation("{Count} alerts wait for an e-mail address; they are listed in the API", withoutAddress);
 
         return new AlertNotificationResult(sent, failed, withoutAddress, skipped);
+    }
+
+    private async Task<bool> TryClaimAsync(Alert alert, CancellationToken cancellationToken)
+    {
+        alert.ClaimNotification(clock.GetUtcNow().UtcDateTime);
+        repository.Update(alert);
+        try
+        {
+            await unitOfWork.CompleteAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // The other replica (or the rancher) changed the alert since it was read: leave it to them.
+            repository.Detach(alert);
+            return false;
+        }
     }
 
     private static AlertEmail Compose(Alert alert, string address, NotificationsOptions options)
