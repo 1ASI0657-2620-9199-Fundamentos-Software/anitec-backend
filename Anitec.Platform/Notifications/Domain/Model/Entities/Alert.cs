@@ -78,7 +78,10 @@ public class Alert
 
     public DateTime CreatedAt { get; set; }
 
-    /// <summary>When the e-mail about the alert was sent. Null while it was not (or could not be) sent.</summary>
+    /// <summary>
+    ///     When the e-mail about the alert was sent. Null while it was not (or could not be) sent. A replica sets it
+    ///     before it sends, to claim the alert, and clears it again if the e-mail does not go out.
+    /// </summary>
     public DateTime? NotifiedAt { get; set; }
 
     public int NotificationAttempts { get; set; }
@@ -136,14 +139,26 @@ public class Alert
         NotificationAttempts = 0;
     }
 
-    public void MarkNotified(DateTime now)
+    /// <summary>
+    ///     A replica takes the alert before it sends its e-mail, so that the other replica does not send it too. The
+    ///     number of attempts is a concurrency token: of two replicas that claim at the same moment only one saves.
+    /// </summary>
+    public void ClaimNotification(DateTime now)
     {
         NotifiedAt = now;
         NotificationAttempts++;
     }
 
+    /// <summary>The e-mail failed: the attempt is spent and the alert can be tried again.</summary>
     public void MarkNotificationFailed()
     {
-        NotificationAttempts++;
+        NotifiedAt = null;
+    }
+
+    /// <summary>Nothing was really tried (no provider, or it asked to wait): the claim is undone completely.</summary>
+    public void ReleaseNotificationClaim()
+    {
+        NotifiedAt = null;
+        NotificationAttempts--;
     }
 }

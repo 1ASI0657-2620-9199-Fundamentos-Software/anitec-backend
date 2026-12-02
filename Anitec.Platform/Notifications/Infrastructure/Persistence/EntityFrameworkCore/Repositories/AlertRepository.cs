@@ -35,6 +35,11 @@ public class AlertRepository(AppDbContext context) : BaseRepository<Alert>(conte
             .OrderBy(alert => alert.Id).Take(take).ToListAsync(cancellationToken);
     }
 
+    public void Detach(Alert alert)
+    {
+        Context.Entry(alert).State = EntityState.Detached;
+    }
+
     public async Task<IReadOnlyList<Alert>> ListSnoozedDueAsync(DateOnly today, CancellationToken cancellationToken)
     {
         return await Context.Set<Alert>()

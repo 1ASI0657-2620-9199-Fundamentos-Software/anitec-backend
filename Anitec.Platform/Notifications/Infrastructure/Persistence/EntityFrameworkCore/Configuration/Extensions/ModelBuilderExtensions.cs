@@ -25,6 +25,8 @@ public static class ModelBuilderExtensions
         builder.Entity<Alert>()
             .HasIndex(alert => new { alert.SourceType, alert.SourceId, alert.SourceDueDate })
             .IsUnique();
+        // Two replicas cannot claim the e-mail of the same alert at the same time.
+        builder.Entity<Alert>().Property(alert => alert.NotificationAttempts).IsConcurrencyToken();
         // The list of a rancher.
         builder.Entity<Alert>().HasIndex(alert => new { alert.OwnerId, alert.Status, alert.DueDate });
     }

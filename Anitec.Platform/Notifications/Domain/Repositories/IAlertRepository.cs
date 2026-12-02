@@ -18,6 +18,9 @@ public interface IAlertRepository : IBaseRepository<Alert>
     /// </summary>
     Task<IReadOnlyList<Alert>> ListToNotifyAsync(int maxAttempts, int take, CancellationToken cancellationToken);
 
+    /// <summary>Stops tracking an alert whose change could not be saved, so it does not disturb the next save.</summary>
+    void Detach(Alert alert);
+
     /// <summary>Snoozed alerts whose new date is today or earlier.</summary>
     Task<IReadOnlyList<Alert>> ListSnoozedDueAsync(DateOnly today, CancellationToken cancellationToken);
 }
