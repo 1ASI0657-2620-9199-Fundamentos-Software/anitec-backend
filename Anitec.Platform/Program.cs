@@ -69,7 +69,9 @@ using Anitec.Platform.Notifications.Infrastructure.Contacts;
 using Anitec.Platform.Notifications.Infrastructure.Email;
 using Anitec.Platform.Notifications.Infrastructure.Persistence.EntityFrameworkCore.Repositories;
 using Anitec.Platform.Notifications.Infrastructure.Scheduling;
+using Anitec.Platform.Profiles.Application.Acl;
 using Anitec.Platform.Profiles.Application.CommandServices;
+using Anitec.Platform.Profiles.Interfaces.Acl;
 using Anitec.Platform.Profiles.Application.Internal.CommandServices;
 using Anitec.Platform.Profiles.Application.Internal.QueryServices;
 using Anitec.Platform.Profiles.Application.QueryServices;
@@ -256,6 +258,7 @@ builder.Services.AddHostedService<DueDateScanningService>();
 builder.Services.AddScoped<IProfileRepository, ProfileRepository>();
 builder.Services.AddScoped<IProfileCommandService, ProfileCommandService>();
 builder.Services.AddScoped<IProfileQueryService, ProfileQueryService>();
+builder.Services.AddScoped<IProfilesContextFacade, ProfilesContextFacade>();
 
 // IAM Bounded Context
 builder.Services.Configure<TokenSettings>(builder.Configuration.GetSection("TokenSettings"));
