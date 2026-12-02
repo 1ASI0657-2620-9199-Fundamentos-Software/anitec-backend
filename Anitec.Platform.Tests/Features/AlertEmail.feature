@@ -44,6 +44,26 @@ Feature: E-mail about an alert
     Then the e-mail provider was called 0 times
     And rancher 1 has 1 alert with status "Pending" titled "Vacuna aftosa"
 
+  Scenario: An address registered later receives the e-mail of the alert that was waiting
+    Given rancher 1 has no e-mail address
+    And the scanner runs
+    And the alert e-mails are sent
+    And the alert e-mails are sent
+    And the alert e-mails are sent
+    And the alert e-mails are sent
+    Given rancher 1 has the e-mail address "nuevo@example.com"
+    When the alert e-mails are sent
+    Then 1 e-mail was sent to "nuevo@example.com"
+
+  Scenario: When the provider asks to slow down no attempt is used up
+    Given the e-mail provider asks to slow down
+    And the scanner runs
+    When the alert e-mails are sent
+    Then the alert "Vacuna aftosa" has 0 e-mail attempts
+    Given the e-mail provider works again
+    When the alert e-mails are sent
+    Then 1 e-mail was sent to "ganadero@example.com"
+
   Scenario: Without a key nothing is sent and no attempt is used up
     Given the e-mail provider is not configured
     And the scanner runs

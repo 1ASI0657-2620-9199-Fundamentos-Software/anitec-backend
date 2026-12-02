@@ -7,6 +7,10 @@ using Microsoft.Extensions.Options;
 namespace Anitec.Platform.Notifications.Application.Internal.CommandServices;
 
 /// <summary>What one pass of the notifier did.</summary>
+/// <param name="Sent">E-mails that the provider accepted.</param>
+/// <param name="Failed">E-mails that failed and spent an attempt.</param>
+/// <param name="WithoutAddress">Alerts whose owner has no e-mail address yet; they stay waiting.</param>
+/// <param name="Skipped">Alerts left for a later pass: no provider configured, or the provider asked to slow down.</param>
 public record AlertNotificationResult(int Sent, int Failed, int WithoutAddress, int Skipped);
 
 public interface IAlertNotifier
@@ -18,7 +22,8 @@ public interface IAlertNotifier
 ///     Sends the e-mail of the alerts that were not notified yet. The e-mail is an extra channel over the alert, never
 ///     the source of truth (4.3.5.4): an alert exists and can be listed whether or not its e-mail is sent. A failure
 ///     leaves the alert as it is; the next pass tries again, up to <see cref="MaxAttempts" /> times so that a
-///     rejected address does not make the notifier insist forever.
+///     rejected address does not make the notifier insist forever. Only a real try spends an attempt: an owner without
+///     an address (who may register one later), a missing key and a provider that asks to slow down do not.
 /// </summary>
 public class AlertNotifier(
     IAlertRepository repository,
@@ -30,7 +35,12 @@ public class AlertNotifier(
     ILogger<AlertNotifier> logger) : IAlertNotifier
 {
     public const int MaxAttempts = 3;
-    private const int BatchSize = 50;
+
+    /// <summary>How many waiting alerts one pass looks at. The ones without an address stay waiting, so it is generous.</summary>
+    private const int BatchSize = 500;
+
+    /// <summary>How many e-mails one pass tries at most.</summary>
+    private const int MaxSendsPerPass = 50;
 
     public async Task<AlertNotificationResult> NotifyPendingAsync(CancellationToken cancellationToken)
     {
@@ -38,23 +48,36 @@ public class AlertNotifier(
         var failed = 0;
         var withoutAddress = 0;
         var skipped = 0;
+        var tried = 0;
+        var addresses = new Dictionary<int, string?>();
 
         foreach (var alert in await repository.ListToNotifyAsync(MaxAttempts, BatchSize, cancellationToken))
         {
-            var address = await emails.FindEmailAsync(alert.OwnerId, cancellationToken);
+            if (!addresses.TryGetValue(alert.OwnerId, out var address))
+            {
+                address = await emails.FindEmailAsync(alert.OwnerId, cancellationToken);
+                addresses[alert.OwnerId] = address;
+            }
+
             if (string.IsNullOrWhiteSpace(address))
             {
-                // Nobody to write to: trying again would not change that, so the attempts are used up.
-                alert.NotificationAttempts = MaxAttempts;
-                repository.Update(alert);
-                await unitOfWork.CompleteAsync(cancellationToken);
+                // Nobody to write to yet. No attempt is spent: the e-mail goes out when the owner registers one.
                 withoutAddress++;
-                logger.LogWarning("Alert {AlertId} has no e-mail address to notify; the alert is still listed in the API",
-                    alert.Id);
                 continue;
             }
 
+            if (tried >= MaxSendsPerPass) break;
+            tried++;
+
             var result = await email.SendAsync(Compose(alert, address, options.Value), cancellationToken);
+            if (result.Status == EmailSendStatus.Throttled)
+            {
+                // The provider asks to slow down: stop here, the rest goes in the next pass.
+                skipped++;
+                logger.LogWarning("The e-mail provider asked to slow down; the remaining alerts wait for the next pass");
+                break;
+            }
+
             switch (result.Status)
             {
                 case EmailSendStatus.Disabled:
@@ -78,6 +101,9 @@ public class AlertNotifier(
                     break;
             }
         }
+
+        if (withoutAddress > 0)
+            logger.LogInformation("{Count} alerts wait for an e-mail address; they are listed in the API", withoutAddress);
 
         return new AlertNotificationResult(sent, failed, withoutAddress, skipped);
     }

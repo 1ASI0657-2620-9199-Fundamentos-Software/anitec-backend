@@ -39,6 +39,12 @@ public class AlertEmailSteps(AlertsWorld alerts, AlertEmailWorld world)
         world.ProviderAnswer = EmailSendStatus.Failed;
     }
 
+    [Given(@"the e-mail provider asks to slow down")]
+    public void GivenTheProviderAsksToSlowDown()
+    {
+        world.ProviderAnswer = EmailSendStatus.Throttled;
+    }
+
     [Given(@"the e-mail provider works again")]
     public void GivenTheProviderWorks()
     {
@@ -67,6 +73,8 @@ public class AlertEmailSteps(AlertsWorld alerts, AlertEmailWorld world)
                 case EmailSendStatus.Sent:
                     world.Sent.Add(email);
                     return Task.FromResult(EmailSendResult.Sent);
+                case EmailSendStatus.Throttled:
+                    return Task.FromResult(EmailSendResult.Throttled);
                 case EmailSendStatus.Disabled:
                     world.ProviderCalls--;
                     return Task.FromResult(EmailSendResult.Disabled);
